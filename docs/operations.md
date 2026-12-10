@@ -35,6 +35,15 @@ chmod 600 /etc/binary-venue/tokens
 binary-venue --bind 127.0.0.1:7474 --token-file /etc/binary-venue/tokens
 ```
 
+### Running unattended
+
+A service has no terminal, so the guided setup never runs there. Always pass
+an auth mode (`--token-file` or `--no-auth`). To be explicit, set
+`NO_PROMPT=1`: the server then fails fast on a missing option instead of
+asking. Options can also come from the environment (`BINARY_VENUE_BIND`,
+`BINARY_VENUE_TOKEN_FILE`, `BINARY_VENUE_LOG_LEVEL`,
+`BINARY_VENUE_LOG_FORMAT`), which suits container and systemd setups.
+
 ## Logging
 
 Logs are written to **stderr**.
@@ -130,6 +139,7 @@ Description=Chipa binary venue
 After=network-online.target
 
 [Service]
+Environment=NO_PROMPT=1
 ExecStart=/usr/local/bin/binary-venue --bind 127.0.0.1:7474 --token-file /etc/binary-venue/tokens --log-format json
 Restart=on-failure
 KillSignal=SIGTERM

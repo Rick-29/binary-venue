@@ -52,12 +52,35 @@ through every design decision.
   closed socket (so the client redials) when the platform is gone for good.
 - **Structured logging** with `tracing`, in text or JSON. Every line
   names its socket and request. Credentials are never logged.
+- **Friendly CLI.** Built on `clap`, with every option also settable through an
+  environment variable. A guided setup (clap-couture) asks for missing
+  settings, for people who don't live in a terminal.
 - **Graceful shutdown.** On Ctrl-C, open sockets close and release
   their platform sessions.
 
 ## Quick start
 
 You need Rust 1.88 or newer (edition 2024, with let-chains).
+
+**New to the terminal?** Run it with no options. In a terminal it asks what
+it needs: whether clients need a token (and which one), what that token may
+do, and where to listen. Then it prints the command that skips the
+questions next time:
+
+```console
+cargo run --release
+```
+
+```text
+binary-venue setup: no auth mode was given, so a few questions (Ctrl-C to quit).
+
+> How should clients authenticate? No token - only programs on this computer can connect (simplest, for testing)
+
+Next time, skip these questions with:
+  binary-venue --no-auth
+```
+
+**Know what you want?** Pass it as flags:
 
 ```console
 cargo run --release -- --no-auth
@@ -97,11 +120,24 @@ cargo run --release -- --no-auth --log-level debug --log-format json
 | `--no-auth` | Every client gets every scope. Refused on a non-loopback address. |
 | `--log-level L` | `error`, `warn`, `info` (default), `debug` or `trace`. |
 | `--log-format F` | `text` (default) or `json`. |
-| `--help`, `--version` | What they say. |
+| `--help`, `--version` | What they say. `--help` shows every option, grouped, with its environment variable. |
 
-| Environment | Meaning |
+With no auth mode chosen (none of `--no-auth`, `--token`, `--token-file`),
+the server starts the **guided setup** described above, but only when it
+runs in a terminal. Without a terminal, or with `NO_PROMPT` or `CI` set, it
+exits with an error instead, so services and scripts never hang on a
+question.
+
+| Environment | Same as |
 |---|---|
+| `BINARY_VENUE_BIND` | `--bind` |
+| `BINARY_VENUE_TOKEN_FILE` | `--token-file` |
+| `BINARY_VENUE_LOG_LEVEL` | `--log-level` |
+| `BINARY_VENUE_LOG_FORMAT` | `--log-format` |
 | `RUST_LOG` | A full `tracing` filter. Overrides `--log-level`, for example `binary_venue=debug,binary_options_tools=info`. |
+| `NO_PROMPT` | When set, never ask questions: fail instead. |
+
+A flag beats its environment variable.
 
 One listener serves four routes:
 
@@ -146,7 +182,8 @@ Neither tokens nor platform credentials are ever logged. See
 
 ```text
 src/
-├── main.rs             command line, logging setup, listener, graceful shutdown
+├── main.rs             settle options, logging setup, listener, graceful shutdown
+├── cli.rs              flags (clap), environment variables, guided setup (clap-couture)
 ├── logging.rs          tracing subscriber (text / JSON)
 ├── server.rs           HTTP routes, the WebSocket loop, keep-alive, OpenAPI
 ├── session.rs          the protocol: one socket, method dispatch (platform-neutral)

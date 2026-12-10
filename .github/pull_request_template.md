@@ -23,7 +23,7 @@
 - [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass locally
 - [ ] New behaviour has tests; nothing that needs a network was added to unit tests
 - [ ] No credential, token or SSID is logged, printed or included in an error message
-- [ ] Logging uses `tracing` with fields (no `println!` / `eprintln!` outside `main`)
+- [ ] Logging uses `tracing` with fields (no `println!` / `eprintln!` outside `main.rs` / `cli.rs`)
 - [ ] Docs updated (README, `docs/`) where behaviour changed
 - [ ] Platform changes: tested against a **demo** account with the conformance checker
       (paste the summary below, with no credentials)

@@ -31,37 +31,47 @@
 //! never secrets.
 
 use std::io::IsTerminal;
-use std::str::FromStr;
 
+use clap::ValueEnum;
 use tracing::Level;
 use tracing_subscriber::EnvFilter;
 
-/// How log lines are written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How log lines are written (`--log-format`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum LogFormat {
+    /// One human-readable line per event.
+    #[default]
     Text,
+    /// One JSON object per line, for log shippers.
     Json,
 }
 
-impl FromStr for LogFormat {
-    type Err = String;
+/// How much is logged (`--log-level`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum LogLevel {
+    Error,
+    Warn,
+    #[default]
+    Info,
+    Debug,
+    Trace,
+}
 
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "text" => Ok(LogFormat::Text),
-            "json" => Ok(LogFormat::Json),
-            other => Err(format!("--log-format: unknown format `{other}` (known: text, json)")),
+impl From<LogLevel> for Level {
+    fn from(level: LogLevel) -> Level {
+        match level {
+            LogLevel::Error => Level::ERROR,
+            LogLevel::Warn => Level::WARN,
+            LogLevel::Info => Level::INFO,
+            LogLevel::Debug => Level::DEBUG,
+            LogLevel::Trace => Level::TRACE,
         }
     }
 }
 
-/// Parses a `--log-level` value.
-pub fn parse_level(s: &str) -> Result<Level, String> {
-    Level::from_str(s).map_err(|_| format!("--log-level: unknown level `{s}` (known: error, warn, info, debug, trace)"))
-}
-
 /// Installs the global subscriber. Call once, first thing in `main`.
-pub fn init(level: Level, format: LogFormat) {
+pub fn init(level: LogLevel, format: LogFormat) {
+    let level = Level::from(level);
     let filter = std::env::var("RUST_LOG")
         .ok()
         .and_then(|directives| EnvFilter::try_new(directives).ok())
@@ -83,10 +93,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flags_parse() {
-        assert_eq!("json".parse::<LogFormat>(), Ok(LogFormat::Json));
-        assert!("xml".parse::<LogFormat>().is_err());
-        assert_eq!(parse_level("debug"), Ok(Level::DEBUG));
-        assert!(parse_level("loud").is_err());
+    fn levels_map_onto_tracing() {
+        assert_eq!(Level::from(LogLevel::Debug), Level::DEBUG);
+        assert_eq!(LogLevel::from_str("json", true).ok(), None);
+        assert_eq!(LogFormat::from_str("json", true), Ok(LogFormat::Json));
+        assert_eq!(LogLevel::default(), LogLevel::Info);
     }
 }

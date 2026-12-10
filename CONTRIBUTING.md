@@ -46,7 +46,9 @@ changed.
   [Endpoint best practices](docs/best-practices.md)).
 - A credential, token or SSID that can reach a log line, an error message or
   `Debug` output.
-- `println!` / `eprintln!` for diagnostics. Use `tracing` with fields.
+- `println!` / `eprintln!` for diagnostics. Use `tracing` with fields. (Only
+  `main.rs` and `cli.rs` may print, before logging starts: usage errors and
+  the guided setup.)
 - Platform-specific code in `session.rs`, `server.rs` or `protocol.rs`.
   It belongs in `src/platform/`.
 - Upstream calls without a timeout.
