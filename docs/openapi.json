@@ -1,0 +1,879 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "binary-venue",
+    "description": "A Chipa Venue Protocol server (protocol 1, binary profile) for binary-options platforms.\n\nThe protocol is JSON-RPC 2.0 over the WebSocket at `/v1`; see that path for the methods.\n\n**Authentication.** A token authenticates the client to this server: send it as `Authorization: Bearer <token>` on the upgrade, or as `hello.token`. Each token carries scopes: `market:read` (public `connect`, `instrument`, `history`, `subscribe`, `unsubscribe`, `payout`, `symbols`), `account:read` (`connect` with credentials, `balance`, `positions`) and `trade` (`submit`, `poll`). `hello`, `ping` and `disconnect` need none. A bad token is `1000`, a missing scope `1001`. A server started with `--no-auth` (loopback only) grants every scope.\n\n**Credentials are not tokens.** Platform credentials (`connect.credentials.session`, the Pocket Option SSID) authenticate this server to the platform. They travel once, inside `connect`, and are never logged or stored.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [],
+        "summary": "Liveness and the broker list",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1": {
+      "get": {
+        "tags": [],
+        "summary": "The Chipa Venue Protocol (WebSocket upgrade)",
+        "description": "`GET /v1` with `Upgrade: websocket` switches to a WebSocket; every frame is then one JSON-RPC 2.0\nobject ([Frame](#/components/schemas/Frame)). Each request gets exactly one answer, `result` or\n`error` ([RpcError](#/components/schemas/RpcError)), with its `id` echoed. `hello` must come first;\nanything before it is `-32600`.\n\n| Method | Params | Result | Scope | Errors |\n|---|---|---|---|---|\n| `hello` | [HelloParams](#/components/schemas/HelloParams) | [HelloResult](#/components/schemas/HelloResult) | none | 1000, 1007 |\n| `ping` | `{}` | [Empty](#/components/schemas/Empty) | none | |\n| `connect` | [ConnectParams](#/components/schemas/ConnectParams) | [ConnectResult](#/components/schemas/ConnectResult) | market:read, or account:read with credentials | 1001, 1002, 1004, 1005 |\n| `disconnect` | [ConnectionParams](#/components/schemas/ConnectionParams) | [Empty](#/components/schemas/Empty) | none | 1003 |\n| `instrument` | [SymbolParams](#/components/schemas/SymbolParams) | [InstrumentResult](#/components/schemas/InstrumentResult) | market:read | 1003, 1004, 1005 |\n| `history` | [CandleParams](#/components/schemas/CandleParams) | [HistoryResult](#/components/schemas/HistoryResult) | market:read | 1003, 1004, 1005, 1006 |\n| `subscribe` | [CandleParams](#/components/schemas/CandleParams) (no `count`) | [SubscribeResult](#/components/schemas/SubscribeResult), then `candle` pushes | market:read | 1003, 1004, 1005, 1006 |\n| `unsubscribe` | [UnsubscribeParams](#/components/schemas/UnsubscribeParams) | [Empty](#/components/schemas/Empty) | market:read | |\n| `submit` | [SubmitParams](#/components/schemas/SubmitParams) | [SubmitResult](#/components/schemas/SubmitResult) | trade | 1003, 1005, 1006 |\n| `poll` | [ConnectionParams](#/components/schemas/ConnectionParams) | [PollResult](#/components/schemas/PollResult) | trade | 1003 |\n| `orders` (optional; capability `orders`) | [OrdersParams](#/components/schemas/OrdersParams) | [OrdersResult](#/components/schemas/OrdersResult) | account:read | 1003 |\n| `payout` | [SymbolParams](#/components/schemas/SymbolParams) | [PayoutResult](#/components/schemas/PayoutResult) | market:read | 1003 |\n| `balance` | [ConnectionParams](#/components/schemas/ConnectionParams) | [BalanceResult](#/components/schemas/BalanceResult) | account:read | 1003, 1005 |\n| `symbols` | [ConnectionParams](#/components/schemas/ConnectionParams) | [SymbolsResult](#/components/schemas/SymbolsResult) | market:read | 1003, 1005 |\n| `positions` | [ConnectionParams](#/components/schemas/ConnectionParams) | [PositionsResult](#/components/schemas/PositionsResult) | account:read | 1003 |\n\nEvery method can also answer `-32602` (bad params) and `1001` (scope missing).\n\n**Push.** After `subscribe`, the server sends one [CandleNotification](#/components/schemas/CandleNotification)\nper CLOSED window, in increasing time, never before the window has ended. It has no `id`.\n\n**Orders.** A platform's refusal is a result (`accepted: false`), not an error. The same order `key`\nreturns the same `id` and places nothing new. Each `settled` event is delivered by `poll` once.",
+        "operationId": "ws_upgrade",
+        "responses": {
+          "101": {
+            "description": "Switching Protocols: the socket now speaks JSON-RPC 2.0"
+          },
+          "400": {
+            "description": "Not a WebSocket upgrade request"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Account": {
+        "type": "string",
+        "description": "What `connect` ENGAGED: never what was asked. `unknown` is treated by\nthe engine like `real`, so a server that cannot tell says `unknown`.",
+        "enum": [
+          "demo",
+          "real",
+          "unknown"
+        ]
+      },
+      "BalanceResult": {
+        "type": "object",
+        "description": "`balance` result: the FREE balance, a decimal string.",
+        "required": [
+          "balance"
+        ],
+        "properties": {
+          "balance": {
+            "type": "string"
+          }
+        }
+      },
+      "BinaryKind": {
+        "type": "object",
+        "description": "`order.kind` for the binary profile.",
+        "required": [
+          "type",
+          "direction",
+          "stake",
+          "expiry_seconds"
+        ],
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/Direction"
+          },
+          "expiry_candles": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What the unit was backtested in.",
+            "minimum": 0
+          },
+          "expiry_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What platforms trade in; this server uses it.",
+            "minimum": 0
+          },
+          "stake": {
+            "type": "string",
+            "description": "Decimal string."
+          },
+          "type": {
+            "type": "string",
+            "description": "Always `\"binary\"` on this server."
+          }
+        }
+      },
+      "BrokerInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "profiles",
+          "auth"
+        ],
+        "properties": {
+          "auth": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`none`, `key_secret` and/or `session`."
+          },
+          "id": {
+            "type": "string",
+            "description": "What `connect.broker` names."
+          },
+          "max_assets": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most assets one account streams at the same time. Timeframes\ndo not count: every timeframe of an asset is built from the same\nplatform stream. Absent = no limit this server knows of.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`binary` and/or `margin`."
+          },
+          "timeframes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "`null` = any window that divides a day; otherwise the exact\ntimeframes (in seconds) the platform serves."
+          }
+        }
+      },
+      "CandleEvent": {
+        "type": "object",
+        "required": [
+          "subscription",
+          "candle"
+        ],
+        "properties": {
+          "candle": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "`[time_s, open, high, low, close, volume]`; `time_s` is the window start."
+          },
+          "subscription": {
+            "type": "string"
+          }
+        }
+      },
+      "CandleNotification": {
+        "type": "object",
+        "description": "The only push in protocol 1: `{\"jsonrpc\":\"2.0\",\"method\":\"candle\",\"params\":{..}}`,\nno `id`. One per CLOSED window per subscription, in increasing time,\nnever before `time_s + tf` has passed.",
+        "required": [
+          "jsonrpc",
+          "method",
+          "params"
+        ],
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "description": "Always `\"2.0\"`."
+          },
+          "method": {
+            "type": "string",
+            "description": "Always `\"candle\"`."
+          },
+          "params": {
+            "$ref": "#/components/schemas/CandleEvent"
+          }
+        }
+      },
+      "CandleParams": {
+        "type": "object",
+        "description": "`history` and `subscribe` params (`subscribe` has no `count`).",
+        "required": [
+          "connection",
+          "symbol",
+          "tf"
+        ],
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "description": "`history`: the last `count` CLOSED candles.",
+            "minimum": 0
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "tf": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Timeframe in seconds; must divide a day.",
+            "minimum": 0
+          }
+        }
+      },
+      "Capabilities": {
+        "type": "object",
+        "required": [
+          "binary",
+          "spot",
+          "margin",
+          "server_side_stops",
+          "partial_close",
+          "orders"
+        ],
+        "properties": {
+          "binary": {
+            "type": "boolean"
+          },
+          "margin": {
+            "type": "boolean"
+          },
+          "orders": {
+            "type": "boolean",
+            "description": "The optional `orders` method is served: a restarted run can ask\nwhat became of the bets it left open."
+          },
+          "partial_close": {
+            "type": "boolean"
+          },
+          "server_side_stops": {
+            "type": "boolean"
+          },
+          "spot": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConnectParams": {
+        "type": "object",
+        "description": "`connect` params: open a platform session.",
+        "required": [
+          "broker"
+        ],
+        "properties": {
+          "broker": {
+            "type": "string",
+            "description": "A broker id from `hello` (`pocket`)."
+          },
+          "credentials": {
+            "$ref": "#/components/schemas/Credentials"
+          },
+          "demo": {
+            "type": "boolean",
+            "description": "Ask for play money. The answer's `account` says what was engaged."
+          }
+        }
+      },
+      "ConnectResult": {
+        "type": "object",
+        "description": "`connect` result.",
+        "required": [
+          "connection",
+          "profiles",
+          "capabilities"
+        ],
+        "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Account",
+                "description": "Absent when no credentials came; such a connection cannot submit."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities"
+          },
+          "connection": {
+            "type": "string",
+            "description": "The handle every later call names."
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`[\"binary\"]`: the engine refuses a unit whose target does not match."
+          }
+        }
+      },
+      "ConnectionParams": {
+        "type": "object",
+        "description": "`disconnect`, `poll`, `balance`, `positions` params.",
+        "required": [
+          "connection"
+        ],
+        "properties": {
+          "connection": {
+            "type": "string"
+          }
+        }
+      },
+      "Credentials": {
+        "type": "object",
+        "description": "Platform credentials. Deliberately no `Debug`: nothing can print them\nby accident. They live in memory for the life of the connection only.",
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "passphrase": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A browser session string; for Pocket Option, the SSID."
+          }
+        }
+      },
+      "Direction": {
+        "type": "string",
+        "description": "`up` = call, `down` = put.",
+        "enum": [
+          "up",
+          "down"
+        ]
+      },
+      "Empty": {
+        "type": "object",
+        "description": "An empty object: the result of `ping`, `disconnect`, `unsubscribe`."
+      },
+      "Event": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "settlement",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "settlement": {
+                "$ref": "#/components/schemas/Settlement"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "settled"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A `poll` event. The binary profile only ever produces `settled`."
+      },
+      "Frame": {
+        "type": "object",
+        "description": "A request from the client: `{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"history\",\"params\":{..}}`.\nThe server answers every request with an `id` exactly once, echoing\nthe `id`, with `result` or `error`.",
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A positive integer, unique per connection. No `id` = a client\nnotification, which this server ignores.",
+            "minimum": 0
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "description": "Always an object; its shape is the method's `*Params` schema."
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "ok",
+          "brokers"
+        ],
+        "properties": {
+          "brokers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The broker ids `connect` accepts."
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "HelloParams": {
+        "type": "object",
+        "description": "`hello` params. Must be the first request on a socket.",
+        "required": [
+          "proto"
+        ],
+        "properties": {
+          "client": {
+            "type": "string",
+            "description": "`name/version`, for the server's log."
+          },
+          "proto": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The client's protocol version: `1`.",
+            "minimum": 0
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bearer token, for clients that cannot set an `Authorization` header."
+          }
+        }
+      },
+      "HelloResult": {
+        "type": "object",
+        "description": "`hello` result.",
+        "required": [
+          "proto",
+          "server",
+          "version",
+          "brokers",
+          "scopes"
+        ],
+        "properties": {
+          "brokers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrokerInfo"
+            }
+          },
+          "proto": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What this session's token carries."
+          },
+          "server": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "HistoryResult": {
+        "type": "object",
+        "description": "`history` result: CLOSED candles only, oldest first; short is honest.",
+        "required": [
+          "candles"
+        ],
+        "properties": {
+          "candles": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          }
+        }
+      },
+      "InstrumentResult": {
+        "type": "object",
+        "description": "`instrument` result. Absent fields mean \"unconstrained\".",
+        "required": [
+          "symbol"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string"
+          }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "required": [
+          "key",
+          "instrument",
+          "kind"
+        ],
+        "properties": {
+          "instrument": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "Idempotency key, 16 lowercase hex digits: the same key is the same order."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BinaryKind",
+            "description": "Kept raw: a `market` kind must answer `1006 UNSUPPORTED`, not a\nparse error, so the `type` tag is read before the body."
+          }
+        }
+      },
+      "OrderState": {
+        "type": "object",
+        "description": "One bet as the platform has it now. `state` is `open` (with\n`expires_at`) or `closed` (with `settlement`).",
+        "required": [
+          "id",
+          "instrument",
+          "direction",
+          "amount",
+          "opened_at",
+          "state"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "description": "The stake."
+          },
+          "direction": {
+            "$ref": "#/components/schemas/Direction"
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "instrument": {
+            "type": "string"
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "settlement": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Settlement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "OrdersParams": {
+        "type": "object",
+        "description": "`orders` params. With `ids`: those orders, each open or closed; one\nthe platform no longer knows is left out. Without: every bet open on\nthe account right now, whoever placed it.",
+        "required": [
+          "connection"
+        ],
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OrdersResult": {
+        "type": "object",
+        "required": [
+          "orders"
+        ],
+        "properties": {
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderState"
+            }
+          }
+        }
+      },
+      "PayoutResult": {
+        "type": "object",
+        "description": "`payout` result: `\"0.92\"` = a win pays 92 % of the stake; `null` when\nthe platform cannot say (the engine then uses its configured value).",
+        "properties": {
+          "payout": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PollResult": {
+        "type": "object",
+        "description": "`poll` result: everything since the last poll, each event once.",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          }
+        }
+      },
+      "PositionsResult": {
+        "type": "object",
+        "description": "`positions` result: always `[]` on a binary broker (bets, not positions).",
+        "required": [
+          "positions"
+        ],
+        "properties": {
+          "positions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "RpcError": {
+        "type": "object",
+        "description": "A JSON-RPC error: `{\"code\": 1004, \"message\": \"...\"}`. Codes: -32700\nparse, -32600 invalid request (or anything before `hello`), -32601\nunknown method, -32602 bad params, 1000 unauthorized, 1001 forbidden,\n1002 unknown broker, 1003 unknown connection, 1004 refused, 1005\nupstream, 1006 unsupported, 1007 version.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "message": {
+            "type": "string",
+            "description": "For humans; quotes the platform's own text where there is one."
+          }
+        }
+      },
+      "Settlement": {
+        "type": "object",
+        "required": [
+          "direction",
+          "stake",
+          "entry",
+          "exit",
+          "pnl",
+          "opened_at",
+          "settled_at"
+        ],
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/Direction"
+          },
+          "entry": {
+            "type": "string"
+          },
+          "exit": {
+            "type": "string"
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pnl": {
+            "type": "string",
+            "description": "Signed: positive won, negative lost, zero refunded."
+          },
+          "settled_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stake": {
+            "type": "string"
+          }
+        }
+      },
+      "SubmitParams": {
+        "type": "object",
+        "description": "`submit` params.",
+        "required": [
+          "connection",
+          "order"
+        ],
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "order": {
+            "$ref": "#/components/schemas/Order"
+          }
+        }
+      },
+      "SubmitResult": {
+        "type": "object",
+        "description": "`submit` result: `{\"accepted\": true, \"id\": ..}` or\n`{\"accepted\": false, \"reason\": ..}`. A platform's \"no\" is an answer\nlike this, never an error.",
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SubscribeResult": {
+        "type": "object",
+        "description": "`subscribe` result: the id every `candle` push for this stream carries.",
+        "required": [
+          "subscription"
+        ],
+        "properties": {
+          "subscription": {
+            "type": "string"
+          }
+        }
+      },
+      "SymbolParams": {
+        "type": "object",
+        "description": "`instrument` and `payout` params.",
+        "required": [
+          "connection",
+          "symbol"
+        ],
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Platform-native spelling, e.g. `EURUSD_otc`."
+          }
+        }
+      },
+      "SymbolRow": {
+        "type": "object",
+        "description": "One tradable symbol of `symbols`, as a picker shows it.",
+        "required": [
+          "symbol",
+          "name",
+          "kind",
+          "payout",
+          "open"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`otc`, `forex`, `crypto`, `stock`, `commodity` or `index`."
+          },
+          "name": {
+            "type": "string",
+            "description": "A name for people (`EUR/USD OTC`)."
+          },
+          "open": {
+            "type": "boolean",
+            "description": "Whether the platform takes trades on it right now."
+          },
+          "payout": {
+            "type": "string",
+            "description": "What a win pays: `\"0.92\"` = 92 % of the stake."
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Exactly what `subscribe` and `submit` take (`EURUSD_otc`)."
+          }
+        }
+      },
+      "SymbolsResult": {
+        "type": "object",
+        "description": "`symbols` result: everything the platform lists, open ones first and\nthe best payouts first among those.",
+        "required": [
+          "symbols"
+        ],
+        "properties": {
+          "symbols": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SymbolRow"
+            }
+          }
+        }
+      },
+      "UnsubscribeParams": {
+        "type": "object",
+        "description": "`unsubscribe` params. Unknown ids are not an error.",
+        "required": [
+          "subscription"
+        ],
+        "properties": {
+          "subscription": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
